@@ -32,6 +32,7 @@ public final class GsyPlaybackControls {
     private final LocalPlayback localPlayback;
     private final Engine engine;
     private AlertDialog settingsDialog;
+    private MovieTracks tracks;
     private final SubtitleSource subtitleSource;
     private final GsySubtitleDisplay subtitles;
 
@@ -47,9 +48,71 @@ public final class GsyPlaybackControls {
         this.subtitles = new GsySubtitleDisplay(videoPlayer);
     }
 
-    public void bindSubtitles() { subtitles.bind(localPlayback.get() ? subtitleSource.get() : null); }
+    public void setMovie(MovieTracks movie) { tracks = movie; }
+
+    public void bindSubtitles() {
+        IjkExo2MediaPlayer player = engine.get();
+        if (!localPlayback.get() || tracks == null || player == null
+                || !(player.getTrackSelector() instanceof DefaultTrackSelector)) {
+            clearSubtitles();
+            return;
+        }
+        DefaultTrackSelector selector = (DefaultTrackSelector) player.getTrackSelector();
+        DefaultTrackSelector.Parameters.Builder params = selector.buildUponParameters()
+                .clearOverridesOfType(C.TRACK_TYPE_AUDIO).clearOverridesOfType(C.TRACK_TYPE_TEXT);
+        VideoTrackChoices audio = VideoTrackChoices.find(audioChoices(), tracks.sound);
+        if (audio != null) params.setOverrideForType(override(audio));
+        List<VideoTrackChoices> choices = subtitleChoices();
+        String text = tracks.text;
+        if (MovieTracks.AUTO.equals(text)) {
+            MovieTracks.Track preferred = MovieTracks.preferred(tracks.subtitles, true);
+            if (preferred != null) text = preferred.id;
+            else {
+                for (VideoTrackChoices choice : choices) {
+                    if (MovieTracks.chinese(choice.group.getTrackFormat(choice.index).language)) {
+                        text = choice.key();
+                        break;
+                    }
+                }
+            }
+        }
+        VideoTrackChoices caption = VideoTrackChoices.find(choices, text);
+        boolean fallback = caption == null && MovieTracks.find(tracks.subtitles, text) != null;
+        boolean off = MovieTracks.OFF.equals(text);
+        params.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, off || fallback);
+        if (caption != null) params.setOverrideForType(override(caption));
+        selector.setParameters(params);
+        refreshSubtitles();
+        if (fallback) subtitles.useVtt(tracks, text);
+        else subtitles.bind(off ? null : subtitleSource.get());
+    }
+
+    private static TrackSelectionOverride override(VideoTrackChoices choice) {
+        return new TrackSelectionOverride(choice.group.getMediaTrackGroup(), choice.index);
+    }
+
+    public void captureAudio() {
+        if (tracks == null || !MovieTracks.AUTO.equals(tracks.sound)) return;
+        for (VideoTrackChoices choice : audioChoices()) {
+            if (choice.group.isTrackSelected(choice.index)) {
+                tracks.select(choice.key(), tracks.text);
+                return;
+            }
+        }
+    }
+
     public void clearSubtitles() { subtitles.bind(null); }
-    public void refreshSubtitles() { subtitles.refresh(); }
+    public void refreshSubtitles() {
+        float size = playbackSettings.subtitleSize();
+        ((PlaybackVideoPlayer) videoPlayer).setSubtitleScale(size);
+        ((PlaybackVideoPlayer) videoPlayer.getCurrentPlayer()).setSubtitleScale(size);
+        subtitles.refresh();
+    }
+
+    public void showSizePicker() {
+        dismiss();
+        settingsDialog = VideoSettingsDialogs.size(context, playbackSettings, this::refreshSubtitles);
+    }
 
     public void dismiss() {
         if (settingsDialog != null) settingsDialog.dismiss();
@@ -119,11 +182,8 @@ public final class GsyPlaybackControls {
                     if (player == engine.get()) {
                         VideoTrackChoices choice = choices.get(which);
                         if (player.getCurrentTracks().getGroups().contains(choice.group)) {
-                            DefaultTrackSelector selector = (DefaultTrackSelector) player.getTrackSelector();
-                            selector.setParameters(selector.buildUponParameters()
-                                    .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
-                                    .setOverrideForType(new TrackSelectionOverride(
-                                            choice.group.getMediaTrackGroup(), choice.index)));
+                            tracks.select(choice.key(), tracks.text);
+                            bindSubtitles();
                         }
                     }
                     dialog.dismiss();
@@ -135,34 +195,35 @@ public final class GsyPlaybackControls {
         return player == null ? Collections.emptyList() : VideoTrackChoices.supported(player.getCurrentTracks(), C.TRACK_TYPE_TEXT);
     }
 
+    public boolean hasSubtitles() {
+        return !subtitleChoices().isEmpty() || (tracks != null && !tracks.subtitles.isEmpty());
+    }
+
     public void showSubtitlePicker() {
         dismiss();
         IjkExo2MediaPlayer player = engine.get();
+        if (player == null || tracks == null || !hasSubtitles()) return;
         List<VideoTrackChoices> choices = subtitleChoices();
-        if (player == null || choices.isEmpty() || !(player.getTrackSelector() instanceof DefaultTrackSelector)) return;
-        DefaultTrackSelector selector = (DefaultTrackSelector) player.getTrackSelector();
         DefaultTrackNameProvider names = new DefaultTrackNameProvider(context.getResources());
-        String[] labels = new String[choices.size() + 2];
-        labels[0] = context.getString(R.string.subtitles_off);
-        labels[1] = context.getString(R.string.subtitles_auto);
-        int selected = selector.getParameters().disabledTrackTypes.contains(C.TRACK_TYPE_TEXT) ? 0 : 1;
-        for (int i = 0; i < choices.size(); i++) {
-            VideoTrackChoices choice = choices.get(i);
-            labels[i + 2] = (i + 1) + " · " + names.getTrackName(choice.group.getTrackFormat(choice.index));
-            if (selected != 0 && choice.group.isTrackSelected(choice.index)
-                    && selector.getParameters().overrides.containsKey(choice.group.getMediaTrackGroup())) selected = i + 2;
+        List<String> ids = new ArrayList<>(), labels = new ArrayList<>();
+        ids.add(MovieTracks.OFF);
+        ids.add(MovieTracks.AUTO);
+        labels.add(context.getString(R.string.subtitles_off));
+        labels.add(context.getString(R.string.subtitles_auto));
+        for (VideoTrackChoices choice : choices) {
+            ids.add(choice.key());
+            labels.add((labels.size() - 1) + " · " + names.getTrackName(choice.group.getTrackFormat(choice.index)));
+        }
+        for (MovieTracks.Track track : tracks.subtitles) {
+            if (ids.contains(track.id)) continue;
+            ids.add(track.id);
+            labels.add((labels.size() - 1) + " · " + track.label + " (VTT)");
         }
         settingsDialog = new AlertDialog.Builder(context).setTitle(R.string.subtitles)
-                .setSingleChoiceItems(labels, selected, (dialog, which) -> {
+                .setSingleChoiceItems(labels.toArray(new String[0]), ids.indexOf(tracks.text), (dialog, which) -> {
                     if (player == engine.get()) {
-                        DefaultTrackSelector.Parameters.Builder parameters = selector.buildUponParameters()
-                                .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, which == 0);
-                        if (which >= 2) {
-                            VideoTrackChoices choice = choices.get(which - 2);
-                            if (!player.getCurrentTracks().getGroups().contains(choice.group)) { dialog.dismiss(); return; }
-                            parameters.setOverrideForType(new TrackSelectionOverride(choice.group.getMediaTrackGroup(), choice.index));
-                        }
-                        selector.setParameters(parameters);
+                        tracks.select(tracks.sound, ids.get(which));
+                        bindSubtitles();
                     }
                     dialog.dismiss();
                 }).setNegativeButton(R.string.cancel, null).show();
@@ -176,12 +237,16 @@ public final class GsyPlaybackControls {
         labels.add(context.getString(R.string.video_aspect));
         boolean audio = audioChoices().size() > 1;
         if (audio) labels.add(context.getString(R.string.audio_track));
-        if (!subtitleChoices().isEmpty()) labels.add(context.getString(R.string.subtitles));
+        if (hasSubtitles()) {
+            labels.add(context.getString(R.string.subtitles));
+            labels.add(context.getString(R.string.subtitle_size));
+        }
         settingsDialog = new AlertDialog.Builder(context).setTitle(R.string.playback_settings)
                 .setItems(labels.toArray(new String[0]), (dialog, which) -> {
                     if (which == 0) showSpeedPicker();
                     else if (which == 1) showAspectPicker();
                     else if (which == 2 && audio) showAudioPicker();
+                    else if (which == labels.size() - 1) showSizePicker();
                     else showSubtitlePicker();
                 }).setNegativeButton(R.string.cancel, null).show();
     }

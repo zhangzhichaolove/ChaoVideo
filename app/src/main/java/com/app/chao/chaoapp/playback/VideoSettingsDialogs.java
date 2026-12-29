@@ -25,6 +25,18 @@ public final class VideoSettingsDialogs {
                 }).setNegativeButton(R.string.cancel, null).show();
     }
 
+    public static AlertDialog size(Context context, VideoPlaybackSettings settings, Runnable apply) {
+        float[] sizes = VideoPlaybackSettings.SIZES;
+        int selected = 1;
+        for (int i = 0; i < sizes.length; i++) if (sizes[i] == settings.subtitleSize()) selected = i;
+        return new AlertDialog.Builder(context).setTitle(R.string.subtitle_size)
+                .setSingleChoiceItems(R.array.subtitle_sizes, selected, (dialog, which) -> {
+                    settings.setSubtitleSize(sizes[which]);
+                    apply.run();
+                    dialog.dismiss();
+                }).setNegativeButton(R.string.cancel, null).show();
+    }
+
     public static AlertDialog aspect(Context context, VideoPlaybackSettings settings, Runnable apply) {
         String[] labels = {context.getString(R.string.aspect_fit), context.getString(R.string.aspect_crop),
                 context.getString(R.string.aspect_stretch)};

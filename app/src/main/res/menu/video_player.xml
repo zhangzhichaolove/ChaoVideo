@@ -33,4 +33,5 @@
         android:title="@string/download_video"
         app:showAsAction="never" />
     <item android:id="@+id/action_subtitles" android:title="@string/subtitles" android:visible="false" app:showAsAction="never" />
+    <item android:id="@+id/action_subtitle_size" android:title="@string/subtitle_size" android:visible="false" app:showAsAction="never" />
 </menu>

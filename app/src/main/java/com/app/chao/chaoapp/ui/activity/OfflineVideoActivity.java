@@ -171,7 +171,9 @@ public class OfflineVideoActivity extends AppCompatActivity {
             player.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                     .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true);
             player.setHandleAudioBecomingNoisy(true);
-            if (trackParameters != null) player.setTrackSelectionParameters(trackParameters);
+            player.setTrackSelectionParameters(trackParameters != null ? trackParameters :
+                    player.getTrackSelectionParameters().buildUpon().setPreferredTextLanguages("zh", "yue").build());
+            applySubtitleSize();
             player.setPlaybackSpeed(playbackSettings.speed());
             applyAspect();
             playerView.setPlayer(player);
@@ -200,6 +202,7 @@ public class OfflineVideoActivity extends AppCompatActivity {
                 @Override public void onTracksChanged(Tracks tracks) {
                     playerView.setShowSubtitleButton(!VideoTrackChoices.supported(
                             tracks, C.TRACK_TYPE_TEXT).isEmpty());
+                    invalidateOptionsMenu();
                 }
             });
             player.setMediaItem(media);
@@ -213,6 +216,9 @@ public class OfflineVideoActivity extends AppCompatActivity {
     @Override public boolean onCreateOptionsMenu(Menu menu) {
         menu.add(Menu.NONE, R.id.action_speed, Menu.NONE, R.string.playback_speed);
         menu.add(Menu.NONE, R.id.action_video_aspect, Menu.NONE, R.string.video_aspect);
+        if (player != null && !VideoTrackChoices.supported(player.getCurrentTracks(), C.TRACK_TYPE_TEXT).isEmpty()) {
+            menu.add(Menu.NONE, R.id.action_subtitle_size, Menu.NONE, R.string.subtitle_size);
+        }
         return true;
     }
 
@@ -224,12 +230,24 @@ public class OfflineVideoActivity extends AppCompatActivity {
             });
             return true;
         }
+        if (item.getItemId() == R.id.action_subtitle_size) {
+            dismissSettingsDialog();
+            settingsDialog = VideoSettingsDialogs.size(this, playbackSettings, this::applySubtitleSize);
+            return true;
+        }
         if (item.getItemId() == R.id.action_video_aspect) {
             dismissSettingsDialog();
             settingsDialog = VideoSettingsDialogs.aspect(this, playbackSettings, this::applyAspect);
             return true;
         }
         return super.onOptionsItemSelected(item);
+    }
+
+    private void applySubtitleSize() {
+        if (playerView.getSubtitleView() != null) {
+            playerView.getSubtitleView().setFractionalTextSize(
+                    androidx.media3.ui.SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * playbackSettings.subtitleSize());
+        }
     }
 
     private void applyAspect() {

@@ -52,6 +52,12 @@ import androidx.viewpager2.widget.ViewPager2;
 import com.app.chao.chaoapp.R;
 import com.app.chao.chaoapp.bean.VideoRes;
 import com.app.chao.chaoapp.cast.DlnaCastManager;
+import com.app.chao.chaoapp.cast.PairedCast;
+import com.app.chao.chaoapp.playback.MovieTracks;
+import com.app.chao.chaoapp.playback.VideoSettingsDialogs;
+import android.widget.EditText;
+import android.widget.TextView;
+import org.json.JSONObject;
 import com.app.chao.chaoapp.data.VideoLibraryRepository;
 import com.app.chao.chaoapp.ui.fragment.EpisodeSelectionFragment;
 import com.app.chao.chaoapp.ui.fragment.VideoIntroFragment;
@@ -106,6 +112,17 @@ public class GSYVVideoActivity extends BaseActivity implements
     private String currentVideoTitle;
     private DlnaCastManager castManager;
     private DlnaCastManager.Device castDevice;
+    private MovieTracks tracks;
+    private Runnable afterTracks;
+    private boolean loadingTracks;
+    private String transportUrl;
+    private PairedCast paired, connecting;
+    private TextView castScreen;
+    private boolean pauseOnPrepare;
+    private boolean tvNotice;
+    private float tvRate = 1f;
+    private int tvVolume = 50;
+    private AlertDialog castDialog;
     private MenuItem castMenuItem;
     private EpisodeSelectionFragment episodeSelectionFragment;
     private long playbackGeneration;
@@ -158,13 +175,13 @@ public class GSYVVideoActivity extends BaseActivity implements
                 return;
             }
             int generation = castStatusGeneration;
-            String mediaUrl = currentVideoUrl;
+            String mediaUrl = transportUrl;
             DlnaCastManager.Device device = castDevice;
             castManager.getPlaybackStatus(device, new DlnaCastManager.PlaybackStatusCallback() {
                 @Override
                 public void onStatus(DlnaCastManager.PlaybackStatus status) {
                     if (!isCasting || generation != castStatusGeneration
-                            || !TextUtils.equals(mediaUrl, currentVideoUrl)) return;
+                            || !TextUtils.equals(mediaUrl, transportUrl)) return;
                     if (!status.hasMedia()) {
                         castStatusFailures++;
                         if (castStatusFailures == 3) showToast(getString(R.string.cast_media_unverified));
@@ -217,6 +234,8 @@ public class GSYVVideoActivity extends BaseActivity implements
         videoPlayer.post(this::updatePictureInPictureParams);
         playerContainer = findViewById(R.id.player_container);
         playbackError = findViewById(R.id.playback_error);
+        castScreen = findViewById(R.id.cast_screen);
+        castScreen.setOnClickListener(view -> showCastActions());
         findViewById(R.id.playback_retry).setOnClickListener(view -> {
             playbackError.setVisibility(View.GONE);
             playVideo(currentVideoUrl, currentVideoTitle);
@@ -321,6 +340,10 @@ public class GSYVVideoActivity extends BaseActivity implements
                 playbackError.setVisibility(View.GONE);
                 playbackControls.applyAspect();
                 playbackControls.bindSubtitles();
+                if (pauseOnPrepare) {
+                    pauseOnPrepare = false;
+                    videoPlayer.getCurrentPlayer().onVideoPause();
+                }
                 invalidateOptionsMenu();
             }
 
@@ -475,12 +498,37 @@ public class GSYVVideoActivity extends BaseActivity implements
         castStatusGeneration++;
         castStatusHandler.removeCallbacks(castStatusPoller);
         GSYVideoManager.onPause();
+        if (connecting != null) connecting.close();
+        connecting = null;
+        if (tracks != null) tracks.cancel();
+        if (castDialog != null) castDialog.dismiss();
+        afterTracks = null;
+        pauseOnPrepare = false;
         currentVideoUrl = url;
+        tracks = new MovieTracks(this, videoInfo.getSourceBaseUrl(), url);
+        playbackControls.setMovie(tracks);
+        loadingTracks = tracks.media != null;
+        tracks.load(() -> {
+            if (generation != playbackGeneration || isDestroyed() || isFinishing()) return;
+            loadingTracks = false;
+            if (playbackStarted && !isCasting) playbackControls.bindSubtitles();
+            invalidateOptionsMenu();
+            if (afterTracks != null) {
+                Runnable action = afterTracks;
+                afterTracks = null;
+                action.run();
+            }
+        });
         currentVideoTitle = title;
         playbackStarted = false;
         playbackCompleted = false;
-        castRequestPending = false;
+        castRequestPending = isCasting;
+        if (isCasting) {
+            castPositionMs = castDurationMs = 0;
+            castPlaying = true;
+        }
         playRetryCount = 0;
+        invalidateOptionsMenu();
         libraryRepository.loadProgress(videoInfo, currentEpisode, progress -> {
             if (generation != playbackGeneration || isFinishing() || isDestroyed()) return;
             Runnable localPlayback = () -> {
@@ -505,8 +553,10 @@ public class GSYVVideoActivity extends BaseActivity implements
             };
             runWhenResumed(() -> {
                 if (generation != playbackGeneration) return;
-                if (isCasting && castDevice != null) {
-                    castCurrentVideo(castDevice, progress.positionMs);
+                if (isCasting) {
+                    Runnable load = () -> loadCastEpisode(progress.positionMs);
+                    if (loadingTracks) afterTracks = load;
+                    else load.run();
                 } else {
                     restoreRememberedCast(() -> runWhenResumed(localPlayback));
                 }
@@ -528,8 +578,8 @@ public class GSYVVideoActivity extends BaseActivity implements
     private void saveCurrentProgress() {
         if (videoInfo == null || TextUtils.isEmpty(currentVideoUrl)) return;
         if (isCasting) {
-            if (TextUtils.equals(currentVideoUrl, castManager.getRememberedMediaUrl())
-                    && castStatusFailures == 0) {
+            if (!castRequestPending && (paired != null || (TextUtils.equals(currentVideoUrl,
+                    castManager.getRememberedMediaUrl()) && castStatusFailures == 0))) {
                 libraryRepository.updateProgress(videoInfo, currentEpisode, castPositionMs, castDurationMs);
             }
         } else if (playbackStarted) {
@@ -540,8 +590,8 @@ public class GSYVVideoActivity extends BaseActivity implements
     }
 
     private void startVideo(String url, String title, long positionMs) {
-        if (isCasting && castDevice != null) {
-            castCurrentVideo(castDevice, positionMs);
+        if (isCasting) {
+            loadCastEpisode(positionMs);
             return;
         }
         playLocalVideo(url, title, positionMs);
@@ -551,6 +601,7 @@ public class GSYVVideoActivity extends BaseActivity implements
         playbackControls.clearSubtitles();
         playbackCompleted = false;
         NormalGSYVideoPlayer target = (NormalGSYVideoPlayer) videoPlayer.getCurrentPlayer();
+        playbackStarted = false;
         target.setSeekOnStart(positionMs);
         target.setUp(url, true, null, title);
         target.setSpeed(playbackSettings.speed(), true);
@@ -580,25 +631,31 @@ public class GSYVVideoActivity extends BaseActivity implements
     @Override
     public boolean onPrepareOptionsMenu(Menu menu) {
         boolean local = !isCasting && !castRequestPending;
-        menu.findItem(R.id.action_speed).setVisible(local);
+        boolean remote = isCasting && !castRequestPending;
+        boolean subtitles = local ? playbackControls.hasSubtitles() : remote && !tracks.subtitles.isEmpty();
+        menu.findItem(R.id.action_speed).setVisible(local || (remote && paired != null));
         menu.findItem(R.id.action_video_aspect).setVisible(local);
-        menu.findItem(R.id.action_audio_track).setVisible(local && playbackControls.audioChoices().size() > 1);
-        menu.findItem(R.id.action_subtitles).setVisible(local && !playbackControls.subtitleChoices().isEmpty());
+        menu.findItem(R.id.action_picture_in_picture).setVisible(local);
+        menu.findItem(R.id.action_audio_track).setVisible(local ? playbackControls.audioChoices().size() > 1
+                : remote && canCastAudio());
+        menu.findItem(R.id.action_subtitles).setVisible(subtitles);
+        menu.findItem(R.id.action_subtitle_size).setVisible(subtitles && (local || paired != null));
         return super.onPrepareOptionsMenu(menu);
     }
 
     @Override
     public boolean onOptionsItemSelected(MenuItem item) {
         if (item.getItemId() == R.id.action_cast) {
-            if (isCasting && castDevice != null) {
-                showCastActions();
-            } else if (!castRequestPending) {
-                showCastDevicePicker();
-            }
+            if (castRequestPending || connecting != null || tracks == null) return true;
+            if (!isCasting && !playbackStarted) return true;
+            if (isCasting) showCastActions();
+            else if (loadingTracks) showToast(getString(R.string.cast_loading_tracks));
+            else showCastDevicePicker();
             return true;
         }
         if (item.getItemId() == R.id.action_speed) {
-            playbackControls.showSpeedPicker();
+            if (paired != null) showTvSpeed();
+            else playbackControls.showSpeedPicker();
             return true;
         }
         if (item.getItemId() == R.id.action_video_aspect) {
@@ -606,11 +663,18 @@ public class GSYVVideoActivity extends BaseActivity implements
             return true;
         }
         if (item.getItemId() == R.id.action_audio_track) {
-            playbackControls.showAudioPicker();
+            if (isCasting) showCastTracks(false);
+            else playbackControls.showAudioPicker();
             return true;
         }
         if (item.getItemId() == R.id.action_subtitles) {
-            playbackControls.showSubtitlePicker();
+            if (isCasting) showCastTracks(true);
+            else playbackControls.showSubtitlePicker();
+            return true;
+        }
+        if (item.getItemId() == R.id.action_subtitle_size) {
+            if (paired != null) showTvSize();
+            else playbackControls.showSizePicker();
             return true;
         }
         if (item.getItemId() == R.id.action_favorite) {
@@ -781,6 +845,11 @@ public class GSYVVideoActivity extends BaseActivity implements
                 })
                 .setNegativeButton(R.string.cancel, null)
                 .create();
+        if (tracks.media != null) {
+            dialog.setButton(AlertDialog.BUTTON_NEUTRAL, getString(R.string.cast_pair),
+                    (d, which) -> showPairDialog());
+        }
+        castDialog = dialog;
         dialog.setOnDismissListener(ignored -> castManager.cancelDiscovery());
         dialog.show();
 
@@ -819,6 +888,7 @@ public class GSYVVideoActivity extends BaseActivity implements
     private void restoreRememberedCast(Runnable localPlayback) {
         DlnaCastManager.Device remembered = castManager.getRememberedDevice();
         String url = currentVideoUrl;
+        String actual = castManager.getRememberedTransportUrl();
         long generation = playbackGeneration;
         if (remembered == null || !TextUtils.equals(url, castManager.getRememberedMediaUrl())) {
             localPlayback.run();
@@ -827,10 +897,11 @@ public class GSYVVideoActivity extends BaseActivity implements
         castManager.getPlaybackStatus(remembered, new DlnaCastManager.PlaybackStatusCallback() {
             @Override public void onStatus(DlnaCastManager.PlaybackStatus status) {
                 if (generation != playbackGeneration || isFinishing() || isDestroyed()) return;
-                if (!status.ownsMedia(url) || !status.isActive()) {
+                if (!status.ownsMedia(actual) || !status.isActive()) {
                     localPlayback.run();
                     return;
                 }
+                transportUrl = actual;
                 castDevice = remembered;
                 isCasting = true;
                 castPositionMs = status.getPositionMs();
@@ -848,6 +919,13 @@ public class GSYVVideoActivity extends BaseActivity implements
     }
 
     private void detachCastSession() {
+        if (connecting != null) connecting.close();
+        connecting = null;
+        afterTracks = null;
+        if (paired != null) paired.close();
+        paired = null;
+        transportUrl = null;
+        castRequestPending = false;
         isCasting = false;
         castDevice = null;
         castStatusGeneration++;
@@ -856,116 +934,259 @@ public class GSYVVideoActivity extends BaseActivity implements
         updatePictureInPictureParams();
     }
 
-    private void castToDevice(DlnaCastManager.Device targetDevice) {
-        if (TextUtils.isEmpty(currentVideoUrl)) {
-            return;
+    private void loadCastEpisode(long position) {
+        castPositionMs = position;
+        if (paired == null) {
+            sendDlna(castDevice, position, true, tracks.sound, tracks.text);
+        } else if (tracks.media == null) {
+            stopCastingAndResumeLocal();
+            showToast(getString(R.string.cast_unsupported));
+        } else {
+            castRequestPending = false;
+            tvNotice = false;
+            paired.load(tracks, currentVideoTitle, position, castPlaying, tvRate, playbackSettings.subtitleSize());
+            updateCastMenu();
         }
-        long position = isCasting ? castPositionMs : videoPlayer.getCurrentPositionWhenPlaying();
-        boolean wasPlaying = isPictureInPicturePlaybackActive();
-        long generation = playbackGeneration;
-        castRequestPending = true;
-        playbackControls.clearSubtitles();
-        if (!isCasting) {
-            GSYVideoManager.onPause();
-        }
-        castManager.cast(targetDevice, currentVideoUrl, position,
-                new DlnaCastManager.CommandCallback() {
-                    @Override
-                    public void onSuccess() {
-                        if (generation != playbackGeneration) return;
-                        castRequestPending = false;
-                        isCasting = true;
-                        castDevice = targetDevice;
-                        castPositionMs = position;
-                        castDurationMs = 0;
-                        castStatusFailures = 0;
-                        castPlaying = true;
-                        startCastStatusPolling();
-                        updateCastMenu();
-                        updatePictureInPictureParams();
-                        showToast(getString(R.string.cast_connected, targetDevice.getName()));
-                    }
-
-                    @Override
-                    public void onError(String error) {
-                        if (generation != playbackGeneration) return;
-                        castRequestPending = false;
-                        playbackControls.bindSubtitles();
-                        if (!isCasting && wasPlaying && !isPause) {
-                            GSYVideoManager.onResume();
-                        }
-                        showToast(getString(R.string.cast_failed, error));
-                    }
-                });
     }
 
-    private void castCurrentVideo(DlnaCastManager.Device targetDevice, long position) {
+    private void castToDevice(DlnaCastManager.Device target) {
+        if (!isCasting) playbackControls.captureAudio();
+        long position = isCasting ? castPositionMs : videoPlayer.getCurrentPlayer().getCurrentPositionWhenPlaying();
+        sendDlna(target, position, isCasting ? castPlaying : isPictureInPicturePlaybackActive(),
+                tracks.sound, tracks.text);
+    }
+
+    private void sendDlna(DlnaCastManager.Device target, long position, boolean playing,
+                          String oldSound, String oldText) {
         long generation = playbackGeneration;
+        castStatusGeneration++;
+        castStatusHandler.removeCallbacks(castStatusPoller);
         castRequestPending = true;
         playbackControls.clearSubtitles();
-        castManager.cast(targetDevice, currentVideoUrl, position,
-                new DlnaCastManager.CommandCallback() {
-                    @Override
-                    public void onSuccess() {
-                        if (generation != playbackGeneration) return;
-                        castRequestPending = false;
-                        castPositionMs = position;
-                        castDurationMs = 0;
-                        castStatusFailures = 0;
-                        castPlaying = true;
-                        startCastStatusPolling();
-                        showToast(getString(R.string.cast_connected, targetDevice.getName()));
-                    }
+        if (!isCasting) GSYVideoManager.onPause();
+        String actual = tracks.transportUrl(currentVideoUrl);
+        String caption = tracks.captionUrl();
+        castManager.cast(target, currentVideoUrl, actual, caption, position, playing, new DlnaCastManager.CommandCallback() {
+            @Override public void onSuccess() {
+                if (generation != playbackGeneration) return;
+                if (paired != null) paired.close();
+                paired = null;
+                castRequestPending = false;
+                isCasting = true;
+                castDevice = target;
+                transportUrl = actual;
+                castPositionMs = position;
+                castDurationMs = 0;
+                castStatusFailures = 0;
+                castPlaying = playing;
+                startCastStatusPolling();
+                updateCastMenu();
+                updatePictureInPictureParams();
+                if (!tracks.switchable && tracks.audio.size() > 1) showToast(getString(R.string.cast_audio_limit));
+                else if (!tracks.subtitles.isEmpty()) showToast(getString(R.string.cast_dlna_limit));
+                else showToast(getString(R.string.cast_connected, target.getName()));
+            }
 
-                    @Override
-                    public void onError(String error) {
-                        if (generation != playbackGeneration) return;
-                        castRequestPending = false;
-                        showToast(getString(R.string.cast_failed, error));
-                    }
-                });
+            @Override public void onError(String error) {
+                if (generation != playbackGeneration) return;
+                castRequestPending = false;
+                tracks.select(oldSound, oldText);
+                if (isCasting && paired == null && !currentVideoUrl.equals(castManager.getRememberedMediaUrl())) {
+                    detachCastSession();
+                    playLocalVideo(currentVideoUrl, currentVideoTitle, position);
+                } else if (isCasting) {
+                    startCastStatusPolling();
+                } else {
+                    playbackControls.bindSubtitles();
+                    if (playing && !isPause) GSYVideoManager.onResume();
+                }
+                invalidateOptionsMenu();
+                showToast(getString(R.string.cast_failed, error));
+            }
+        });
+    }
+
+    private void showPairDialog() {
+        EditText code = new EditText(this);
+        code.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        code.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(6)});
+        code.setHint(R.string.cast_code);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(R.string.cast_pair)
+                .setMessage(getString(R.string.cast_pair_message, tracks.media.resolve("/tv")))
+                .setView(code).setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok, null).show();
+        castDialog = dialog;
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String value = code.getText().toString();
+            if (!value.matches("[0-9]{6}")) {
+                code.setError(getString(R.string.cast_code));
+                return;
+            }
+            dialog.dismiss();
+            pair(value);
+        });
+    }
+
+    private void pair(String code) {
+        PairedCast candidate = new PairedCast();
+        connecting = candidate;
+        candidate.connect(tracks, code, new PairedCast.Listener() {
+            @Override public void onPaired() {
+                if (!isCasting) {
+                    playbackControls.captureAudio();
+                    castPositionMs = videoPlayer.getCurrentPlayer().getCurrentPositionWhenPlaying();
+                    castPlaying = isPictureInPicturePlaybackActive();
+                    GSYVideoManager.onPause();
+                }
+                if (paired != null) paired.close();
+                if (castDevice != null) castManager.stop(castDevice, null);
+                castDevice = null;
+                transportUrl = null;
+                castStatusGeneration++;
+                castStatusHandler.removeCallbacks(castStatusPoller);
+                paired = connecting;
+                connecting = null;
+                isCasting = true;
+                tvRate = playbackSettings.speed();
+                if (!PairedCast.supportedRate(tvRate)) {
+                    tvRate = 1f;
+                    showToast(getString(R.string.cast_rate_fallback));
+                }
+                loadCastEpisode(castPositionMs);
+                updatePictureInPictureParams();
+            }
+
+            @Override public void onState(JSONObject state) {
+                if (castRequestPending || paired != candidate) return;
+                castPositionMs = millis(state.optDouble("time", -1), castPositionMs);
+                castDurationMs = millis(state.optDouble("duration", -1), castDurationMs);
+                castPlaying = state.optBoolean("playing", castPlaying);
+                tvVolume = (int) Math.round(100 * Math.max(0, Math.min(1, state.optDouble("volume", tvVolume / 100d))));
+                float rate = (float) state.optDouble("rate", tvRate);
+                if (PairedCast.supportedRate(rate) && tvRate != rate) {
+                    tvRate = rate;
+                    if (rate <= 2) playbackSettings.setSpeed(rate);
+                }
+                playbackSettings.setSubtitleSize((float) state.optDouble("size", 0));
+                tracks.applyRemote(state);
+                boolean notice = !state.optString("message").isEmpty();
+                if (notice && !tvNotice) showToast(getString(R.string.cast_tv_start));
+                tvNotice = notice;
+            }
+
+            @Override public void onDisconnected() {
+                if (connecting == candidate) {
+                    connecting = null;
+                    showToast(getString(R.string.cast_pair_failed));
+                } else if (paired == candidate) {
+                    stopCastingAndResumeLocal();
+                    showToast(getString(R.string.cast_disconnected));
+                }
+            }
+        });
+    }
+
+    private static long millis(double seconds, long fallback) {
+        return seconds >= 0 && seconds < Long.MAX_VALUE / 1000d ? Math.round(seconds * 1000) : fallback;
+    }
+
+    private boolean canCastAudio() {
+        return tracks.audio.size() > 1 && (paired != null || tracks.switchable);
+    }
+
+    private String deviceName() {
+        return paired != null ? getString(R.string.cast_paired_tv) : castDevice.getName();
+    }
+
+    private void showCastTracks(boolean text) {
+        if (castRequestPending || connecting != null || !isCasting) return;
+        List<MovieTracks.Track> choices = text ? tracks.subtitles : tracks.audio;
+        List<String> labels = new ArrayList<>(), ids = new ArrayList<>();
+        if (text) {
+            labels.add(getString(R.string.subtitles_off));
+            ids.add(MovieTracks.OFF);
+            labels.add(getString(R.string.subtitles_auto));
+            ids.add(MovieTracks.AUTO);
+        }
+        int number = 1;
+        for (MovieTracks.Track track : choices) {
+            labels.add(number++ + " · " + track.label);
+            ids.add(track.id);
+        }
+        int selected = ids.indexOf(text ? tracks.text : tracks.sound);
+        if (!text && selected == -1 && !choices.isEmpty()) selected = choices.indexOf(MovieTracks.preferred(choices, false));
+        castDialog = new AlertDialog.Builder(this).setTitle(text ? R.string.subtitles : R.string.audio_track)
+                .setSingleChoiceItems(labels.toArray(new String[0]), selected, (dialog, which) -> {
+                    dialog.dismiss();
+                    String sound = tracks.sound, subtitle = tracks.text;
+                    tracks.select(text ? sound : ids.get(which), text ? ids.get(which) : subtitle);
+                    if (paired != null) {
+                        if (text) paired.control("subtitle", tracks.subtitleId());
+                        else paired.control("audio", tracks.audioId());
+                    } else sendDlna(castDevice, castPositionMs, castPlaying, sound, subtitle);
+                }).setNegativeButton(R.string.cancel, null).show();
+    }
+
+    private void showTvSize() {
+        castDialog = VideoSettingsDialogs.size(this, playbackSettings,
+                () -> paired.control("size", playbackSettings.subtitleSize()));
+    }
+
+    private void showTvSpeed() {
+        float[] rates = PairedCast.RATES;
+        String[] labels = new String[rates.length];
+        int selected = -1;
+        for (int i = 0; i < rates.length; i++) {
+            labels[i] = getString(R.string.speed_value, Float.toString(rates[i]));
+            if (rates[i] == tvRate) selected = i;
+        }
+        castDialog = new AlertDialog.Builder(this).setTitle(R.string.playback_speed)
+                .setSingleChoiceItems(labels, selected, (dialog, which) -> {
+                    paired.control("rate", rates[which]);
+                    dialog.dismiss();
+                }).setNegativeButton(R.string.cancel, null).show();
     }
 
     private void showCastActions() {
-        String toggle = getString(castPlaying ? R.string.cast_pause : R.string.cast_resume);
+        if (!isCasting || castRequestPending || connecting != null) return;
         String status = getString(R.string.cast_status, formatPlaybackPosition(castPositionMs),
                 formatPlaybackPosition(castDurationMs));
-        new AlertDialog.Builder(this)
-                .setTitle(getString(R.string.cast_active_title, castDevice.getName()) + "\n" + status)
-                .setItems(new String[]{toggle, getString(R.string.cast_rewind),
-                                getString(R.string.cast_forward), getString(R.string.cast_volume),
-                                getString(R.string.cast_stop), getString(R.string.cast_switch_device)},
-                        (dialog, which) -> {
-                            if (which == 0) {
-                                toggleCastPlayback();
-                            } else if (which == 1) {
-                                seekCast(castPositionMs - 30_000L);
-                            } else if (which == 2) {
-                                seekCast(Math.min(castDurationMs > 0 ? castDurationMs : Long.MAX_VALUE,
-                                        castPositionMs + 30_000L));
-                            } else if (which == 3) {
-                                showCastVolumeDialog();
-                            } else if (which == 4) {
-                                stopCastingAndResumeLocal();
-                            } else if (which == 5) {
-                                showCastDevicePicker();
-                            }
-                        })
-                .setNegativeButton(R.string.cancel, null)
-                .show();
-    }
-
-    private void toggleCastPlayback() {
-        DlnaCastManager.CommandCallback callback = castCommandCallback();
-        if (castPlaying) {
-            castManager.pause(castDevice, callback);
-        } else {
-            castManager.play(castDevice, callback);
+        List<Integer> items = new ArrayList<>();
+        items.add(castPlaying ? R.string.cast_pause : R.string.cast_resume);
+        items.add(R.string.cast_rewind);
+        items.add(R.string.cast_forward);
+        items.add(R.string.cast_volume);
+        if (canCastAudio()) items.add(R.string.audio_track);
+        if (!tracks.subtitles.isEmpty()) {
+            items.add(R.string.subtitles);
+            if (paired != null) items.add(R.string.subtitle_size);
         }
-    }
-
-    private void seekCast(long positionMs) {
-        castManager.seek(castDevice, Math.max(0, positionMs), castCommandCallback());
+        if (paired != null) items.add(R.string.playback_speed);
+        items.add(R.string.cast_switch_device);
+        items.add(R.string.cast_stop);
+        String[] labels = new String[items.size()];
+        for (int i = 0; i < items.size(); i++) labels[i] = getString(items.get(i));
+        castDialog = new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.cast_active_title, deviceName()) + "\n" + status)
+                .setItems(labels, (dialog, which) -> {
+                    int action = items.get(which);
+                    if (action == R.string.cast_pause || action == R.string.cast_resume) {
+                        if (paired != null) paired.control("playing", action == R.string.cast_resume);
+                        else if (castPlaying) castManager.pause(castDevice, castCommandCallback());
+                        else castManager.play(castDevice, castCommandCallback());
+                    } else if (action == R.string.cast_rewind || action == R.string.cast_forward) {
+                        long time = Math.max(0, castPositionMs + (action == R.string.cast_rewind ? -30000 : 30000));
+                        if (castDurationMs > 0) time = Math.min(time, castDurationMs);
+                        if (paired != null) paired.control("time", time / 1000d);
+                        else castManager.seek(castDevice, time, castCommandCallback());
+                    } else if (action == R.string.cast_volume) showCastVolumeDialog();
+                    else if (action == R.string.audio_track) showCastTracks(false);
+                    else if (action == R.string.subtitles) showCastTracks(true);
+                    else if (action == R.string.subtitle_size) showTvSize();
+                    else if (action == R.string.playback_speed) showTvSpeed();
+                    else if (action == R.string.cast_switch_device) showCastDevicePicker();
+                    else stopCastingAndResumeLocal();
+                }).setNegativeButton(R.string.cancel, null).show();
     }
 
     private DlnaCastManager.CommandCallback castCommandCallback() {
@@ -983,32 +1204,42 @@ public class GSYVVideoActivity extends BaseActivity implements
     }
 
     private void showCastVolumeDialog() {
-        castManager.getVolume(castDevice, new DlnaCastManager.VolumeCallback() {
-            @Override
-            public void onVolume(int volume) {
-                SeekBar seekBar = new SeekBar(GSYVVideoActivity.this);
-                seekBar.setMax(100);
-                seekBar.setProgress(Math.max(0, Math.min(volume, 100)));
-                int padding = (int) (24 * getResources().getDisplayMetrics().density);
-                seekBar.setPadding(padding, padding, padding, padding);
-                new AlertDialog.Builder(GSYVVideoActivity.this)
-                        .setTitle(R.string.cast_volume)
-                        .setView(seekBar)
-                        .setNegativeButton(R.string.cancel, null)
-                        .setPositiveButton(R.string.save, (dialog, which) ->
-                                castManager.setVolume(castDevice, seekBar.getProgress(),
-                                        castCommandCallback()))
-                        .show();
+        if (paired != null) {
+            volumeDialog(tvVolume);
+            return;
+        }
+        DlnaCastManager.Device target = castDevice;
+        castManager.getVolume(target, new DlnaCastManager.VolumeCallback() {
+            @Override public void onVolume(int volume) {
+                if (target == castDevice) volumeDialog(volume);
             }
 
-            @Override
-            public void onError(String error) {
+            @Override public void onError(String error) {
                 showToast(getString(R.string.cast_control_failed, error));
             }
         });
     }
 
+    private void volumeDialog(int volume) {
+        SeekBar seekBar = new SeekBar(this);
+        seekBar.setMax(100);
+        seekBar.setProgress(Math.max(0, Math.min(volume, 100)));
+        int padding = (int) (24 * getResources().getDisplayMetrics().density);
+        seekBar.setPadding(padding, padding, padding, padding);
+        castDialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.cast_volume)
+                .setView(seekBar)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.save, (dialog, which) -> {
+                    if (paired != null) {
+                        paired.control("volume", seekBar.getProgress() / 100d);
+                        paired.control("muted", false);
+                    } else castManager.setVolume(castDevice, seekBar.getProgress(), castCommandCallback());
+                }).show();
+    }
+
     private void startCastStatusPolling() {
+        if (castDevice == null || castRequestPending || isPause) return;
         castStatusGeneration++;
         castStatusHandler.removeCallbacks(castStatusPoller);
         castStatusHandler.post(castStatusPoller);
@@ -1016,7 +1247,7 @@ public class GSYVVideoActivity extends BaseActivity implements
 
     private void stopCastingAndResumeLocal() {
         DlnaCastManager.Device previousDevice = castDevice;
-        boolean sameMedia = TextUtils.equals(currentVideoUrl,
+        boolean sameMedia = paired != null || TextUtils.equals(currentVideoUrl,
                 castManager.getRememberedMediaUrl());
         long resumePosition = sameMedia ? castPositionMs : 0;
         saveCurrentProgress();
@@ -1025,11 +1256,15 @@ public class GSYVVideoActivity extends BaseActivity implements
             castManager.stop(previousDevice, null);
         }
         if (!TextUtils.isEmpty(currentVideoUrl)) {
-            playLocalVideo(currentVideoUrl, currentVideoTitle, resumePosition);
+            pauseOnPrepare = !castPlaying;
+            runWhenResumed(() -> playLocalVideo(currentVideoUrl, currentVideoTitle, resumePosition));
         }
     }
 
     private void updateCastMenu() {
+        if (castDialog != null && castDialog.isShowing()) castDialog.dismiss();
+        castScreen.setVisibility(isCasting ? View.VISIBLE : View.GONE);
+        if (isCasting) castScreen.setText(getString(R.string.cast_connected, deviceName()));
         playbackControls.dismiss();
         playbackControls.bindSubtitles();
         if (toolbar.getMenu().findItem(R.id.action_speed) != null) {
@@ -1164,6 +1399,10 @@ public class GSYVVideoActivity extends BaseActivity implements
         playbackControls.dismiss();
         playbackControls.clearSubtitles();
         playbackGeneration++;
+        if (tracks != null) tracks.cancel();
+        if (connecting != null) connecting.close();
+        if (paired != null) paired.close();
+        if (castDialog != null) castDialog.dismiss();
         deferredPlayback = null;
         if (downloadProbe != null) downloadProbe.cancel();
         playbackHandler.removeCallbacksAndMessages(null);

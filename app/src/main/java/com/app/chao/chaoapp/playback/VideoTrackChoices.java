@@ -16,8 +16,20 @@ public final class VideoTrackChoices {
         this.index = index;
     }
 
+    // MP4 BoxParser sets Format.id from tkhd.track_ID. Other formats stay local.
+    String key() {
+        String id = group.getTrackFormat(index).id;
+        return id != null && !id.isEmpty() ? id : "local:" + group.getMediaTrackGroup().id + ":" + index;
+    }
+
+    static VideoTrackChoices find(List<VideoTrackChoices> choices, String key) {
+        for (VideoTrackChoices choice : choices) if (choice.key().equals(key)) return choice;
+        return null;
+    }
+
     public static List<VideoTrackChoices> supported(Tracks tracks, int type) {
         List<VideoTrackChoices> choices = new ArrayList<>();
+        if (tracks == null) return choices; // GSY has no snapshot while replacing the player.
         for (Tracks.Group group : tracks.getGroups()) {
             if (group.getType() != type) continue;
             for (int i = 0; i < group.length; i++) {

@@ -62,11 +62,18 @@ public class PlaybackVideoPlayer extends NormalGSYVideoPlayer {
         super.setViewShowState(view, pictureInPictureUi && transport ? INVISIBLE : visibility);
     }
 
+    private float subtitleScale = 1f;
+
+    void setSubtitleScale(float scale) {
+        subtitleScale = scale;
+        updateSubtitleLayout();
+    }
+
     private void updateSubtitleLayout() {
         if (subtitleView == null) return;
         CaptioningManager captions = (CaptioningManager)
                 getContext().getSystemService(Context.CAPTIONING_SERVICE);
-        float scale = captions == null ? 1f : captions.getFontScale();
+        float scale = subtitleScale * (captions == null ? 1f : captions.getFontScale());
         if (pictureInPictureUi) subtitleView.setFractionalTextSize(0.0533f * scale);
         else subtitleView.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, 16f * scale);
         int controls = (int) (48 * getResources().getDisplayMetrics().density);

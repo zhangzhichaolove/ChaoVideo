@@ -29,4 +29,15 @@ public class DlnaCastManagerTest {
         assertEquals(0L, DlnaCastManager.parsePosition("NOT_IMPLEMENTED"));
         assertEquals(0L, DlnaCastManager.parsePosition("bad"));
     }
+
+    @Test public void transportKeepsQueryAndEscapesNestedSubtitleMetadata() throws Exception {
+        String url = "http://host/video/audio.mp4?src=abc&track=22";
+        String vtt = "http://host/video/subtitles.vtt?src=abc&track=13";
+        String args = DlnaCastManager.transportArguments(url, vtt);
+        assertTrue(args.contains("abc&amp;track=22</CurrentURI>"));
+        assertTrue(args.contains("abc&amp;amp;track=13"));
+        assertEquals(url, DlnaCastManager.findXmlValue(args, "CurrentURI"));
+        assertTrue(DlnaCastManager.transportArguments(url, null)
+                .contains("<CurrentURIMetaData></CurrentURIMetaData>"));
+    }
 }

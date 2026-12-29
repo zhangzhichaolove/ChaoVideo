@@ -48,6 +48,7 @@ public final class DlnaCastManager {
     private static final String DEVICE_SERVICE_TYPE = "device_service_type";
     private static final String DEVICE_RENDERING_CONTROL_URL = "device_rendering_control_url";
     private static final String DEVICE_RENDERING_SERVICE_TYPE = "device_rendering_service_type";
+    private static final String TRANSPORT_URL = "transport_url";
     private static final String MEDIA_URL = "media_url";
     private static final String RECENT_DEVICES = "recent_devices";
     // All pages share one queue so a new cast always replaces the preceding cast in order.
@@ -72,26 +73,50 @@ public final class DlnaCastManager {
         discoveryGeneration.incrementAndGet();
     }
 
-    public void cast(Device device, String mediaUrl, long positionMs, CommandCallback callback) {
+    static String transportArguments(String url, String caption) {
+        String metadata = "";
+        if (caption != null) {
+            // Some renderers accept an external caption resource, others ignore or reject DIDL.
+            metadata = "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\""
+                    + " xmlns:dc=\"http://purl.org/dc/elements/1.1/\""
+                    + " xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\">"
+                    + "<item id=\"0\" parentID=\"-1\" restricted=\"1\"><dc:title>ChaoVideo</dc:title>"
+                    + "<upnp:class>object.item.videoItem</upnp:class>"
+                    + "<res protocolInfo=\"http-get:*:video/mp4:*\">" + escapeXml(url) + "</res>"
+                    + "<res protocolInfo=\"http-get:*:text/vtt:*\">" + escapeXml(caption) + "</res>"
+                    + "</item></DIDL-Lite>";
+        }
+        return "<InstanceID>0</InstanceID><CurrentURI>" + escapeXml(url) + "</CurrentURI>"
+                + "<CurrentURIMetaData>" + escapeXml(metadata) + "</CurrentURIMetaData>";
+    }
+
+    public void cast(Device device, String mediaUrl, String transportUrl, String caption,
+                     long positionMs, boolean playing, CommandCallback callback) {
         COMMAND_EXECUTOR.execute(() -> {
             try {
                 Device previousDevice = getRememberedDevice();
-                executeAction(device, "SetAVTransportURI",
-                        "<InstanceID>0</InstanceID>"
-                                + "<CurrentURI>" + escapeXml(mediaUrl) + "</CurrentURI>"
-                                + "<CurrentURIMetaData></CurrentURIMetaData>");
+                try {
+                    executeAction(device, "SetAVTransportURI", transportArguments(transportUrl, caption));
+                } catch (IOException error) {
+                    if (caption == null) throw error;
+                    executeAction(device, "SetAVTransportURI", transportArguments(transportUrl, null));
+                }
+                executeAction(device, "Play", "<InstanceID>0</InstanceID><Speed>1</Speed>");
                 if (positionMs >= 1000) {
                     try {
-                        executeAction(device, "Seek",
-                                "<InstanceID>0</InstanceID>"
-                                        + "<Unit>REL_TIME</Unit>"
-                                        + "<Target>" + formatPosition(positionMs) + "</Target>");
+                        executeAction(device, "Seek", "<InstanceID>0</InstanceID><Unit>REL_TIME</Unit>"
+                                + "<Target>" + formatPosition(positionMs) + "</Target>");
                     } catch (IOException ignored) {
-                        // A few renderers do not implement Seek; playback can still start normally.
+                        // Some renderers cannot seek. The next GetPositionInfo reports actual time.
                     }
                 }
-                executeAction(device, "Play",
-                        "<InstanceID>0</InstanceID><Speed>1</Speed>");
+                if (!playing) {
+                    try {
+                        executeAction(device, "Pause", "<InstanceID>0</InstanceID>");
+                    } catch (IOException ignored) {
+                        // Keep ownership of the playing device even when Pause is unsupported.
+                    }
+                }
                 if (previousDevice != null && !previousDevice.equals(device)) {
                     try {
                         executeAction(previousDevice, "Stop", "<InstanceID>0</InstanceID>");
@@ -99,7 +124,7 @@ public final class DlnaCastManager {
                         // The new cast is already active; an offline old renderer should not fail it.
                     }
                 }
-                rememberDevice(device, mediaUrl);
+                rememberDevice(device, mediaUrl, transportUrl);
                 postSuccess(callback);
             } catch (Exception error) {
                 postError(callback, readableError(error));
@@ -499,14 +524,14 @@ public final class DlnaCastManager {
                 ? error.getClass().getSimpleName() : message;
     }
 
-    private static String findXmlValue(String xml, String name) throws IOException {
+    static String findXmlValue(String xml, String name) throws IOException {
         java.util.regex.Matcher matcher = java.util.regex.Pattern.compile(
                 "<(?:[A-Za-z0-9_-]+:)?" + name + ">([^<]*)</(?:[A-Za-z0-9_-]+:)?" + name + ">")
                 .matcher(xml);
         if (!matcher.find()) {
             throw new IOException("设备响应缺少 " + name);
         }
-        return matcher.group(1).trim();
+        return matcher.group(1).trim().replace("&amp;", "&");
     }
 
     static long parsePosition(String value) {
@@ -550,7 +575,12 @@ public final class DlnaCastManager {
                 .getString(MEDIA_URL, null);
     }
 
-    private void rememberDevice(Device device, String mediaUrl) {
+    public String getRememberedTransportUrl() {
+        return context.getSharedPreferences(CAST_SESSION, Context.MODE_PRIVATE)
+                .getString(TRANSPORT_URL, getRememberedMediaUrl());
+    }
+
+    private void rememberDevice(Device device, String mediaUrl, String transportUrl) {
         context.getSharedPreferences(CAST_SESSION, Context.MODE_PRIVATE)
                 .edit()
                 .putString(DEVICE_NAME, device.name)
@@ -560,6 +590,7 @@ public final class DlnaCastManager {
                 .putString(DEVICE_RENDERING_CONTROL_URL, device.renderingControlUrl)
                 .putString(DEVICE_RENDERING_SERVICE_TYPE, device.renderingServiceType)
                 .putString(MEDIA_URL, mediaUrl)
+                .putString(TRANSPORT_URL, transportUrl)
                 .apply();
         rememberRecentDevice(device);
     }
@@ -625,6 +656,7 @@ public final class DlnaCastManager {
                     .remove(DEVICE_RENDERING_CONTROL_URL)
                     .remove(DEVICE_RENDERING_SERVICE_TYPE)
                     .remove(MEDIA_URL)
+                    .remove(TRANSPORT_URL)
                     .apply();
         }
     }

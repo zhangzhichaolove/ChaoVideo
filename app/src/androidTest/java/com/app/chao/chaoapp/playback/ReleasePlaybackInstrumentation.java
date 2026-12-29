@@ -67,7 +67,7 @@ public class ReleasePlaybackInstrumentation extends Instrumentation {
             awaitCaption(true);
             click(awaitText(ui, "播放设置")); click(awaitText(ui, "字幕")); click(awaitText(ui, "关闭字幕"));
             awaitCaption(false);
-            click(awaitText(ui, "播放设置")); click(awaitText(ui, "字幕")); click(awaitText(ui, "自动（媒体默认）"));
+            click(awaitText(ui, "播放设置")); click(awaitText(ui, "字幕")); click(awaitText(ui, "自动（中文优先）"));
             awaitCaption(true);
             SystemClock.sleep(200);
             File dir = new File(getTargetContext().getExternalFilesDir(null), "verification-release-playback");

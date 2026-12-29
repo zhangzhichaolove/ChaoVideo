@@ -149,5 +149,22 @@
     <string name="api_logs_empty_release">暂无已保存的脱敏诊断。Release 版本不采集 API 日志。</string>
     <string name="subtitles">字幕</string>
     <string name="subtitles_off">关闭字幕</string>
-    <string name="subtitles_auto">自动（媒体默认）</string>
+    <string name="subtitles_auto">自动（中文优先）</string>
+    <string name="subtitle_size">字幕大小</string>
+    <string-array name="subtitle_sizes">
+        <item>小</item><item>标准</item><item>大</item><item>特大</item>
+    </string-array>
+    <string name="caption_error">服务端字幕加载失败，请重试或选择其他字幕</string>
+    <string name="cast_pair">配对码投屏</string>
+    <string name="cast_pair_message">电视浏览器打开 %1$s，输入电视显示的六位配对码。配对投屏支持同步字幕和音轨。</string>
+    <string name="cast_code">六位配对码</string>
+    <string name="cast_pair_failed">配对失败，请检查配对码、网络和服务端</string>
+    <string name="cast_disconnected">电视连接已断开，已返回本地播放</string>
+    <string name="cast_unsupported">配对投屏仅支持同一媒体库的 MP4/M4V，已返回本地播放</string>
+    <string name="cast_paired_tv">配对电视</string>
+    <string name="cast_dlna_limit">DLNA 字幕由电视决定，如需同步请用配对码投屏</string>
+    <string name="cast_loading_tracks">正在读取轨道，请稍候</string>
+    <string name="cast_tv_start">请在电视上确认播放或检查编码支持</string>
+    <string name="cast_rate_fallback">电视不支持当前倍速，已使用 1 倍速</string>
+    <string name="cast_audio_limit">该视频不支持指定 DLNA 音轨，将由电视选择</string>
 </resources>
