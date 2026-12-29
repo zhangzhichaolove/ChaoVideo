@@ -19,7 +19,7 @@ import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.ArrayAdapter;
+import android.provider.Settings;
 import android.widget.FrameLayout;
 import android.widget.SeekBar;
 import android.widget.ImageView;
@@ -51,6 +51,7 @@ import androidx.viewpager2.widget.ViewPager2;
 
 import com.app.chao.chaoapp.R;
 import com.app.chao.chaoapp.bean.VideoRes;
+import com.app.chao.chaoapp.cast.CastDevicePicker;
 import com.app.chao.chaoapp.cast.DlnaCastManager;
 import com.app.chao.chaoapp.cast.PairedCast;
 import com.app.chao.chaoapp.playback.MovieTracks;
@@ -167,6 +168,13 @@ public class GSYVVideoActivity extends BaseActivity implements
     private DownloadRequest pendingDownload;
     private final ActivityResultLauncher<String> downloadNotificationPermission =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> enqueuePendingDownload());
+    private long castPermissionGeneration = -1;
+    private final ActivityResultLauncher<String> localNetworkPermission =
+            registerForActivityResult(new ActivityResultContracts.RequestPermission(),
+                    granted -> finishCastPermissionRequest());
+    private final ActivityResultLauncher<Intent> localNetworkSettings =
+            registerForActivityResult(new ActivityResultContracts.StartActivityForResult(),
+                    result -> finishCastPermissionRequest());
     private final Handler castStatusHandler = new Handler(Looper.getMainLooper());
     private final Runnable castStatusPoller = new Runnable() {
         @Override
@@ -825,64 +833,41 @@ public class GSYVVideoActivity extends BaseActivity implements
     }
 
     private void showCastDevicePicker() {
-        List<DlnaCastManager.Device> devices = new ArrayList<>();
-        List<String> deviceNames = new ArrayList<>();
-        for (DlnaCastManager.Device recent : castManager.getRecentDevices()) {
-            devices.add(recent);
-            deviceNames.add(getString(R.string.cast_recent_device, recent.getName()));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN
+                && !castManager.hasLocalNetworkAccess()) {
+            if (castPermissionGeneration == -1) {
+                castPermissionGeneration = playbackGeneration;
+                localNetworkPermission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK);
+            }
+            return;
         }
-        if (devices.isEmpty()) {
-            deviceNames.add(getString(R.string.cast_searching));
+        castDialog = CastDevicePicker.show(this, castManager, this::castToDevice,
+                tracks.media == null ? null : this::showPairDialog);
+    }
+
+    private void finishCastPermissionRequest() {
+        long generation = castPermissionGeneration;
+        castPermissionGeneration = -1;
+        if (generation != playbackGeneration || isFinishing() || isDestroyed()
+                || tracks == null || castRequestPending || connecting != null) return;
+        // Settings does not return a grant result. Always read the effective permission.
+        if (castManager.hasLocalNetworkAccess()) {
+            showCastDevicePicker();
+            return;
         }
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
-                android.R.layout.simple_list_item_1, deviceNames);
-        AlertDialog dialog = new AlertDialog.Builder(this)
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
                 .setTitle(R.string.cast_device_picker_title)
-                .setAdapter(adapter, (dialogInterface, position) -> {
-                    if (!devices.isEmpty() && position < devices.size()) {
-                        castToDevice(devices.get(position));
-                    }
+                .setMessage(R.string.cast_network_permission)
+                .setPositiveButton(R.string.cast_open_settings, (d, which) -> {
+                    castPermissionGeneration = playbackGeneration;
+                    localNetworkSettings.launch(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", getPackageName(), null)));
                 })
-                .setNegativeButton(R.string.cancel, null)
-                .create();
+                .setNegativeButton(R.string.cancel, null);
         if (tracks.media != null) {
-            dialog.setButton(AlertDialog.BUTTON_NEUTRAL, getString(R.string.cast_pair),
-                    (d, which) -> showPairDialog());
+            builder.setNeutralButton(R.string.cast_pair, (d, which) -> showPairDialog());
         }
-        castDialog = dialog;
-        dialog.setOnDismissListener(ignored -> castManager.cancelDiscovery());
-        dialog.show();
-
-        castManager.discover(new DlnaCastManager.DiscoveryCallback() {
-            @Override
-            public void onDeviceFound(DlnaCastManager.Device device) {
-                if (devices.contains(device)) {
-                    return;
-                }
-                if (devices.isEmpty()) {
-                    deviceNames.clear();
-                }
-                devices.add(device);
-                deviceNames.add(device.getName());
-                adapter.notifyDataSetChanged();
-            }
-
-            @Override
-            public void onFinished() {
-                if (devices.isEmpty()) {
-                    deviceNames.clear();
-                    deviceNames.add(getString(R.string.cast_no_device));
-                    adapter.notifyDataSetChanged();
-                }
-            }
-
-            @Override
-            public void onError(String error) {
-                deviceNames.clear();
-                deviceNames.add(getString(R.string.cast_search_failed, error));
-                adapter.notifyDataSetChanged();
-            }
-        });
+        castDialog = builder.show();
     }
 
     private void restoreRememberedCast(Runnable localPlayback) {
@@ -890,7 +875,8 @@ public class GSYVVideoActivity extends BaseActivity implements
         String url = currentVideoUrl;
         String actual = castManager.getRememberedTransportUrl();
         long generation = playbackGeneration;
-        if (remembered == null || !TextUtils.equals(url, castManager.getRememberedMediaUrl())) {
+        if (remembered == null || !castManager.hasLocalNetworkAccess()
+                || !TextUtils.equals(url, castManager.getRememberedMediaUrl())) {
             localPlayback.run();
             return;
         }

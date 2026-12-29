@@ -1,9 +1,14 @@
 package com.app.chao.chaoapp.cast;
 
+import android.Manifest;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.net.wifi.WifiManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+
+import com.app.chao.chaoapp.R;
 
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
@@ -16,10 +21,9 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.net.DatagramPacket;
-import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -38,9 +42,7 @@ import javax.xml.parsers.DocumentBuilderFactory;
  * Discovers DLNA MediaRenderer devices and controls their AVTransport service.
  */
 public final class DlnaCastManager {
-    private static final String SSDP_HOST = "239.255.255.250";
-    private static final int SSDP_PORT = 1900;
-    private static final long SEARCH_DURATION_MS = 4500;
+    private static final long SEARCH_DURATION_MS = 6500;
     private static final String CAST_SESSION = "dlna_cast_session";
     private static final String DEVICE_NAME = "device_name";
     private static final String DEVICE_LOCATION = "device_location";
@@ -62,6 +64,12 @@ public final class DlnaCastManager {
 
     public DlnaCastManager(Context context) {
         this.context = context.getApplicationContext();
+    }
+
+    public boolean hasLocalNetworkAccess() {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN
+                || context.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK)
+                == PackageManager.PERMISSION_GRANTED;
     }
 
     public void discover(DiscoveryCallback callback) {
@@ -227,7 +235,12 @@ public final class DlnaCastManager {
         if (device == null) {
             return false;
         }
-        stop(device, callback);
+        if (!hasLocalNetworkAccess()) {
+            // Do not forget a running TV session just because access was revoked.
+            postError(callback, context.getString(R.string.cast_network_permission));
+        } else {
+            stop(device, callback);
+        }
         return true;
     }
 
@@ -240,10 +253,15 @@ public final class DlnaCastManager {
     }
 
     private void discoverDevices(int generation, DiscoveryCallback callback) {
+        if (!isCurrentSearch(generation)) return;
+        if (!hasLocalNetworkAccess()) {
+            postDiscoveryResult(generation, callback, context.getString(R.string.cast_network_permission));
+            return;
+        }
         WifiManager.MulticastLock multicastLock = null;
-        DatagramSocket socket = null;
         Set<String> locations = new HashSet<>();
         boolean foundDevice = false;
+        String failure = null;
         try {
             WifiManager wifiManager =
                     (WifiManager) context.getApplicationContext()
@@ -254,67 +272,46 @@ public final class DlnaCastManager {
                 multicastLock.acquire();
             }
 
-            socket = new DatagramSocket();
-            socket.setSoTimeout(700);
-            sendSearch(socket, "urn:schemas-upnp-org:device:MediaRenderer:1");
-            sendSearch(socket, "ssdp:all");
-
-            long deadline = System.currentTimeMillis() + SEARCH_DURATION_MS;
-            byte[] buffer = new byte[8192];
-            while (isCurrentSearch(generation) && System.currentTimeMillis() < deadline) {
-                DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
-                try {
-                    socket.receive(packet);
-                } catch (SocketTimeoutException ignored) {
-                    continue;
-                }
-                String response = new String(packet.getData(), packet.getOffset(),
-                        packet.getLength(), StandardCharsets.UTF_8);
-                String location = findHeader(response, "location");
-                if (location == null || !locations.add(location)) {
-                    continue;
-                }
-                try {
-                    Device device = loadDevice(location);
-                    if (device != null && isCurrentSearch(generation)) {
-                        foundDevice = true;
-                        postDevice(callback, device);
+            try (RendererDiscovery search = new RendererDiscovery();
+                 TvAddressDiscovery tvs = new TvAddressDiscovery(context)) {
+                long deadline = android.os.SystemClock.elapsedRealtime() + SEARCH_DURATION_MS;
+                while (isCurrentSearch(generation) && android.os.SystemClock.elapsedRealtime() < deadline) {
+                    InetAddress address;
+                    while ((address = tvs.poll()) != null) search.query(address);
+                    String location = search.nextLocation();
+                    if (location == null || !locations.add(location) || !isCurrentSearch(generation)) continue;
+                    try {
+                        Device device = loadDevice(location);
+                        if (device != null && isCurrentSearch(generation)) {
+                            foundDevice = true;
+                            mainHandler.post(() -> {
+                                if (isCurrentSearch(generation)) callback.onDeviceFound(device);
+                            });
+                        }
+                    } catch (Exception error) {
+                        if (accessDenied(error)) throw error;
+                        // Ignore unrelated UPnP devices with unusable descriptions.
                     }
-                } catch (Exception ignored) {
-                    // A network may contain unrelated UPnP devices with unusable descriptions.
                 }
             }
         } catch (Exception error) {
             if (!foundDevice && isCurrentSearch(generation)) {
-                postDiscoveryError(callback, readableError(error));
+                failure = context.getString(accessDenied(error)
+                        ? R.string.cast_network_blocked : R.string.cast_search_network_error);
             }
         } finally {
-            if (socket != null) {
-                socket.close();
-            }
             if (multicastLock != null && multicastLock.isHeld()) {
                 multicastLock.release();
             }
             if (isCurrentSearch(generation)) {
-                postDiscoveryFinished(callback);
+                postDiscoveryResult(generation, callback, failure);
             }
         }
     }
 
-    private void sendSearch(DatagramSocket socket, String searchTarget) throws IOException {
-        String request = "M-SEARCH * HTTP/1.1\r\n"
-                + "HOST: " + SSDP_HOST + ":" + SSDP_PORT + "\r\n"
-                + "MAN: \"ssdp:discover\"\r\n"
-                + "MX: 2\r\n"
-                + "ST: " + searchTarget + "\r\n\r\n";
-        byte[] data = request.getBytes(StandardCharsets.UTF_8);
-        DatagramPacket packet = new DatagramPacket(data, data.length,
-                InetAddress.getByName(SSDP_HOST), SSDP_PORT);
-        socket.send(packet);
-    }
-
     private Device loadDevice(String location) throws Exception {
         HttpURLConnection connection = openConnection(new URL(location));
+        connection.setInstanceFollowRedirects(false);
         connection.setRequestMethod("GET");
         try (InputStream input = checkedInput(connection)) {
             DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
@@ -471,18 +468,6 @@ public final class DlnaCastManager {
         }
     }
 
-    private static String findHeader(String response, String requestedName) {
-        String[] lines = response.replace("\r\n", "\n").split("\n");
-        for (String line : lines) {
-            int separator = line.indexOf(':');
-            if (separator > 0 && requestedName.equalsIgnoreCase(line.substring(0, separator).trim())) {
-                String value = line.substring(separator + 1).trim();
-                return value.isEmpty() ? null : value;
-            }
-        }
-        return null;
-    }
-
     private static String formatPosition(long positionMs) {
         long seconds = positionMs / 1000;
         long hours = seconds / 3600;
@@ -518,7 +503,21 @@ public final class DlnaCastManager {
         }
     }
 
-    private static String readableError(Throwable error) {
+    static boolean accessDenied(Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            String message = cause.getMessage();
+            if (cause instanceof SecurityException || (message != null && (message.contains("EPERM")
+                    || message.contains("EACCES") || message.contains("Operation not permitted")
+                    || message.contains("Permission denied")))) return true;
+        }
+        return false;
+    }
+
+    private String readableError(Throwable error) {
+        if (accessDenied(error)) return context.getString(R.string.cast_network_blocked);
+        if (error instanceof SocketException || error instanceof SocketTimeoutException) {
+            return context.getString(R.string.cast_device_unreachable);
+        }
         String message = error.getMessage();
         return message == null || message.trim().isEmpty()
                 ? error.getClass().getSimpleName() : message;
@@ -661,27 +660,11 @@ public final class DlnaCastManager {
         }
     }
 
-    private void postDevice(DiscoveryCallback callback, Device device) {
+    private void postDiscoveryResult(int generation, DiscoveryCallback callback, String failure) {
         mainHandler.post(() -> {
-            if (!released) {
-                callback.onDeviceFound(device);
-            }
-        });
-    }
-
-    private void postDiscoveryFinished(DiscoveryCallback callback) {
-        mainHandler.post(() -> {
-            if (!released) {
-                callback.onFinished();
-            }
-        });
-    }
-
-    private void postDiscoveryError(DiscoveryCallback callback, String error) {
-        mainHandler.post(() -> {
-            if (!released) {
-                callback.onError(error);
-            }
+            if (!isCurrentSearch(generation)) return;
+            if (failure == null) callback.onFinished();
+            else callback.onError(failure);
         });
     }
 

@@ -7,6 +7,15 @@ import static org.junit.Assert.assertFalse;
 import org.junit.Test;
 
 public class DlnaCastManagerTest {
+    @Test public void recognizesLocalNetworkDenialsWithoutTreatingTimeoutsAsPermissionErrors() {
+        assertTrue(DlnaCastManager.accessDenied(new java.net.SocketException(
+                "sendto failed: EPERM (Operation not permitted)")));
+        assertTrue(DlnaCastManager.accessDenied(new java.io.IOException(
+                new java.net.SocketException("EACCES"))));
+        assertTrue(DlnaCastManager.accessDenied(new SecurityException()));
+        assertFalse(DlnaCastManager.accessDenied(new java.net.SocketTimeoutException()));
+    }
+
     @Test
     public void sessionMustMatchBothMediaAndAnActiveTransport() {
         DlnaCastManager.PlaybackStatus status = new DlnaCastManager.PlaybackStatus(

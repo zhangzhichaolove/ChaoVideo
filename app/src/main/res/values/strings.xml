@@ -13,7 +13,12 @@
     <string name="cast">投屏</string>
     <string name="cast_device_picker_title">选择投屏设备</string>
     <string name="cast_searching">正在搜索同一局域网内的电视…</string>
-    <string name="cast_no_device">未发现设备，请确认手机和电视连接了同一网络并已开启投屏</string>
+    <string name="cast_no_device">未发现电视。请确认手机和电视在同一局域网，并在电视上开启 DLNA 投屏。</string>
+    <string name="cast_search_again">重新搜索</string>
+    <string name="cast_network_permission">搜索和控制电视需要访问本地网络设备。请在应用权限中允许本地网络访问，然后返回重试。</string>
+    <string name="cast_open_settings">去设置</string>
+    <string name="cast_network_blocked">系统阻止了局域网访问，请检查应用的本地网络权限和 WLAN 联网设置。</string>
+    <string name="cast_search_network_error">请检查 Wi-Fi 连接，确认手机和电视在同一局域网。</string>
     <string name="cast_connected">正在投屏到 %1$s</string>
     <string name="cast_failed">投屏失败：%1$s</string>
     <string name="cast_search_failed">搜索设备失败：%1$s</string>
