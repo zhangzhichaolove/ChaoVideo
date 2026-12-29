@@ -27,7 +27,7 @@
 
 ## P1：体验与播放
 
-- [ ] V05 已移除固定 3 秒启动等待及由此闲置的第三方启动图；语义图标和首页调试入口归入设置仍待整改。
+- [ ] V05 已恢复全屏启动图和 3 秒缩放平移动画，动画结束后进入首页；语义图标和首页调试入口归入设置仍待整改。
 - [ ] V06 全页面深浅色、横屏/大字体/小屏和触控区域检查。
 - [x] V07 测试实际 `video/getVideoList?page=1`，校验 HTTP/业务状态和 records/video 结构；有超时/响应上限、对话框关闭取消和地址变化结果保护。
 - [ ] V08 在线/离线已共享持久倍速和适应/裁剪/拉伸比例；全屏提供播放设置，暂停不误触发自动 PiP。离线重建保留暂停、位置和本媒体轨道选择。已验证准备期后台、暂停后返回、PiP 播放/暂停和全屏倍速；全屏 1→3→1→2 连续切换、重新打开第 2 集续播及解码结束后自动下一集已在 API 36 验证；真实硬件专项仍待回归。
@@ -37,8 +37,8 @@
 - [ ] C01 下载职责已拆到 VideoDownloads/VideoDownloadService，离线播放独立于 GSY；播放设置拆为 VideoPlaybackSettings/GsyPlaybackControls。剩余投屏会话和进度协调继续分离。
 - [x] C02 API 基址命名空间 + 服务端媒体 ID，隔离同 ID/同 CDN 的收藏和分集进度；迟到响应和相对 URL 固定到发起请求的数据源。旧收藏标记 legacy 并保留原键，不猜测来源或自动合并。收藏/历史卡片显示来源。缺少 ID 时使用源内 URL 回退，无法保证 URL 变化后的身份延续。
 - [x] C03 导出 v1/v2/v3/v4 schema；v2→v3 增加来源、v3→v4 增加明确分集列表，不改写旧键；新增数据库升级保留收藏/进度的测试；进度与历史写入使用事务。
-- [ ] C04 CI 已加入构建/单测/发布配置回归、API 33/36 原生矩阵及完整本地 CI 入口；远端工作流尚未执行，真实设备专项独立验收。
-- [ ] C05 已实现 Debug 进程内显式开启、有界脱敏、分享确认、旧原文清理和独立 FileProvider 导出，Release 禁止采集。环境签名/版本注入、APK 证书/版本/R8 映射核验与归档已实现；按数据源 HTTP 信任及真实发布凭据/远端流程验收仍待完成。
+- [ ] C04 已移除远端构建和签名归档工作流。构建、单测、发布配置回归及模拟器验证在本地执行，真实设备专项独立验收。
+- [ ] C05 已实现 Debug 进程内显式开启、有界脱敏、分享确认、旧原文清理和独立 FileProvider 导出，Release 禁止采集。环境签名/版本注入、APK 证书/版本/R8 映射核验与归档已实现；按数据源 HTTP 信任及真实发布凭据验收仍待完成。
 
 ## P2：功能与外部契约
 
@@ -61,7 +61,7 @@
 - 专用 API 36 模拟器：2 项原生测试通过（MP4/HLS/DASH 下载故障/离线解码/删除 + content Uri 本地播放）。播放器实际输出视频帧，时长至少 3.5 秒并播放完成，不以“文件存在”代替可播验收。
 - 已检查下载完成列表、离线播放画面的截图，并修正页面标题与新页面工具栏对比度。证据位于 `app/build/verification/offline/`。
 - 复跑脚本 `scripts/verify-offline.sh`，合成素材生成脚本 `scripts/generate-offline-fixtures.sh`；测试仅用于可丢弃模拟器。
-- Release 仍未签名；CI 仅已配置，未执行远端工作流。电视、长时间后台下载、空间不足、弱网和不同文件供应商仍未完成设备验收。
+- Release 仍未签名。电视、长时间后台下载、空间不足、弱网和不同文件供应商仍未完成设备验收。
 
 ## 第三批验证（2026-09-05）
 
@@ -73,7 +73,7 @@
 - Release 平台独立回归返回 `RELEASE_PLAYBACK_OK`：显示真实本地 API JSON，原生解码 30 秒合成视频、播放进度推进、TextureView 输出多色帧，全屏反射实例化成功并能恢复/改变倍速。仅测试签名一份 APK 副本，正式 Release 仍未签名。
 - 复跑：`scripts/verify-playback.sh emulator-5580`（API 31+）及配置 `ANDROID_HOME` 后执行 `scripts/verify-playback-release.sh emulator-5580`。后者结束时关闭本地 HTTP 服务/adb reverse，恢复 Debug 应用、标准测试 APK 及所改偏好文件；仅限可丢弃模拟器，不用于个人数据设备。
 - 合成多轨素材由 `scripts/generate-playback-fixtures.sh` 生成；日志/截图位于 `app/build/verification/playback/`、`app/build/verification/playback-release/`。已检查字幕、全屏和 Release 视频帧截图。
-- 未完成项继续保持开放：源命名空间、明确剧集地址契约、GSY 在线字幕、全页面主题/布局、正式签名/隐私发布、远端 CI 与电视/真实设备互操作。
+- 未完成项继续保持开放：源命名空间、明确剧集地址契约、GSY 在线字幕、全页面主题/布局、正式签名/隐私发布、电视/真实设备互操作。
 
 ## 第四批验证（2026-09-05）：来源隔离
 
@@ -83,7 +83,7 @@
 - 检查收藏来源截图后修正网格卡片 wrap_content 导致来源文字高度截断；新增原生断言核对来源末行未省略且完整位于文字区域内。当前截图能区分端口和 /a/、/b/ 路径，工具栏整体对比度仍归 V06。
 - 混淆 Release 样本改为相对媒体 URL，再次获得 RELEASE_PLAYBACK_OK，确认来源包装及相对解析在实际 R8 产物中工作。测试结束已恢复 Debug/标准测试入口、偏好，移除测试端口映射并停止样本服务。
 - 来源复跑脚本：`scripts/verify-sources.sh emulator-5580`。日志/截图位于 `app/build/verification/sources/`，使用实际合成视频，不访问外部影片。仅用于可丢弃模拟器，产生独立测试收藏/历史并保留旧数据。
-- 限制：修改 API 基址视为另一来源；旧记录不推断归属；无 ID 的 URL 回退不承诺跨 URL 变化合并；正式发布/隐私、远端 CI、真实电视与硬件验收继续开放。
+- 限制：修改 API 基址视为另一来源；旧记录不推断归属；无 ID 的 URL 回退不承诺跨 URL 变化合并；正式发布/隐私、真实电视与硬件验收继续开放。
 
 ## 第五批验证（2026-09-05）：明确分集地址
 
@@ -93,7 +93,7 @@
 - 修正旧文件名推导只修改路径，不修改查询参数/片段；路径绑定签名仍需服务端提供明确 URL，客户端不伪造签名。接口约定及集序只追加/保持不变的要求记录在 `docs/EPISODE_API.md`，尚未声称生产服务返回了新字段。
 - 最新全量验证：80 项 JVM 测试、8 项播放/下载原生用例和 1 项来源原生用例全部通过，Debug/Release/AndroidTest 构建通过，Lint 无问题。明确分集场景随全套播放回归复跑两次通过。
 - 实际混淆 Release 样本把旧 video 指向不存在的文件，明确列表只提供相对 `multi-track.mkv`，仍返回 RELEASE_PLAYBACK_OK：Gson 字段适配器、来源绑定、原生解码帧/30 秒时长/进度、全屏反射与倍速均通过，服务器日志未请求旧推导地址。正式 Release 仍未签名；测试恢复 Debug/标准测试入口及偏好，无遗留端口映射。
-- 保持双项目总目标进行中：音乐稳定来源身份、主题/导航、批量与本地分类、在线字幕、发布隐私、远端 CI 和真实硬件专项仍待实施/验收，不以本批通过替代。
+- 保持双项目总目标进行中：音乐稳定来源身份、主题/导航、批量与本地分类、在线字幕、发布隐私、真实硬件专项仍待实施/验收，不以本批通过替代。
 
 ## 测试隔离补充（2026-09-05）
 
@@ -111,9 +111,9 @@
 - 8 项播放/下载、1 项来源全部复跑通过，加上新诊断共 **11 项原生用例**。诊断复跑脚本 scripts/verify-diagnostics.sh；构建/原生日志和深浅色截图位于 app/build/verification/diagnostics/，已逐张检查。
 - 平台独立 runner 在真正混淆 Release 中新增 RELEASE_DIAGNOSTIC_PRIVACY_OK：采集开关 disabled/unchecked、正确的 Release 空状态、旧原文清理、旧 FileProvider root 拒绝读取。清理后重新创建自己的 canary 再读取旧 URI，只接受无映射异常，不以“文件不存在”误报 root 验证成功；随后删除 canary。
 - 全部安装/命令限定专用 emulator-5580，未操作连接的用户手机；已恢复 Debug 和 AndroidJUnitRunner、font_scale=1.0，无遗留 adb reverse 或 loopback 测试 API；音乐 Release 脚本按设计清空可丢弃应用数据后恢复默认来源，视频保留测试前偏好。生产签名产物仍未配置；测试签名只用于独立 APK 副本。
-- 总目标继续进行中：按源 HTTP 信任、签名/版本/映射发布流程、全页面主题/导航、视频在线字幕、播放/投屏状态协调拆分、远端及模拟器 CI、真实硬件/OEM/电视专项不计作本批完成。
+- 总目标继续进行中：按源 HTTP 信任、签名/版本/映射发布流程、全页面主题/导航、视频在线字幕、播放/投屏状态协调拆分、模拟器验证、真实硬件/OEM/电视专项不计作本批完成。
 
-## 第七批验证（2026-09-05）：签名/版本/映射归档与 CI 入口
+## 第七批验证（2026-09-05）：签名/版本/映射归档与本地验证
 
 - 双项目接入环境版本与签名配置；普通构建继续 versionCode 1 / versionName 1.0、Release unsigned。显式版本必须成对且合法，显式签名必须同时提供版本与全部四项签名输入；缺项、不可读文件或错误密码失败，不悄悄输出 unsigned 冒充发布包。Debug 签名身份保持原调试证书。
 - 新增 package-release.py：依次 JVM 测试、Debug/Release Lint、真实混淆构建，验 apksigner 成功退出/唯一期望身份、APK 内部包名/版本与非 debuggable；对 R8 mapping 正文校验 pg_map_hash，再与 DEX 的 pg-map-id 对应，拒绝错版或截断映射。不把 APK 名字、已打印证书或 mapping 文件存在当作验收。
@@ -121,10 +121,9 @@
 - verify-release-config.py 用临时 2 天有效 RSA/PKCS12 证书，真实构建版本 42 / 0.0.0-verification。默认 unsigned、版本缺项/越界、部分签名配置、正确签名/归档、错误证书/映射、错误密码全部按预期验收，返回 RELEASE_CONFIG_OK；证书结束删除，测试 ZIP 留在 verification/release-config/TEST-ONLY-release.zip，不混入正式归档目录。脚本不继承调用方的实际发布签名输入，最后恢复默认 Debug/Release/AndroidTest 产物，未将此临时证书安装到设备。
 - 实测发现 build-tools 37 将签名输出从 Signer #1 改为 V3.0 Signer；已支持两种格式并仍要求成功验签、单一身份及匹配指纹，没有因格式变化跳过证书校验。验证记录与默认恢复结果见 app/build/verification/release-config/。
 - 新增 verify-native-ci.sh：合成媒体、全部常规原生、真正混淆 Release 顺序执行；只接收 API 33+ 可丢弃 emulator-*，每条 adb 明确序列号，退出停止本应用。API 36 专用 emulator-5580 已返回 NATIVE_CI_OK，11 项常规原生及本项目全部 Release 标记通过。
-- Android workflow 加入打包策略/临时证书回归及 API 33/36 x86_64 原生矩阵，保留日志/截图；新增仅手动、先依赖完整验证 workflow 成功、再在 release environment 下运行的签名归档 workflow（验证阶段不传发布秘密），密钥放 runner 私有临时文件并清理，不使用配置缓存或发布 Gradle 缓存。双项目 actionlint 1.7.7 检查通过；**尚未推送或执行远端 Actions，不将本地 API 36 当作 API 33/云端 x86_64 验收**。
-- 当前 **93 项 JVM + 8 项 Python 策略测试 + 11 项常规原生**通过，Debug/Release/AndroidTest 构建及 Debug/Release Lint 均通过（No issues found），额外临时证书签名/归档和真正混淆 Release 黑盒通过。正式证书/Secrets/环境审核人、长期映射存储和远端 CI 执行由发布方配置，详见 docs/RELEASE.md。
+- 当前 **93 项 JVM + 8 项 Python 策略测试 + 11 项常规原生**通过，Debug/Release/AndroidTest 构建及 Debug/Release Lint 均通过（No issues found），额外临时证书签名/归档和真正混淆 Release 黑盒通过。正式证书和长期映射存储由发布方管理，详见 docs/RELEASE.md。
 - 发布审查另外发现 Retrofit 503 重试分支仍将完整 URL 写入 logcat。先以 Robolectric 回归重现凭据/路径/查询泄露，再移除 URL，仅保留重试次数；实际重试两次、第三次成功的行为不变，新增 1 项 JVM 验证无请求秘密，最新 93 项全量通过。
-- 总目标保持进行中：按源 HTTP 信任、主题/导航、视频在线字幕、播放/投屏状态职责拆分、远端及真实硬件/OEM/电视专项仍有明确未完成项；本批没有提交、推送或使用正式私钥。
+- 总目标保持进行中：按源 HTTP 信任、主题/导航、视频在线字幕、播放/投屏状态职责拆分、真实硬件/OEM/电视专项仍有明确未完成项；本批没有提交、推送或使用正式私钥。
 
 ## 第八批验证（2026-09-05）：在线字幕接入与小窗绘制
 
@@ -132,6 +131,6 @@
 - 在线字幕菜单仅在当前媒体有受支持轨道时出现，提供关闭/自动/具体轨道。3 项原生覆盖已缓冲英法轨道暂停切换、时间段/seek gap、全屏、关闭后后台返回/重新启用、PiP/系统暂停以及无字幕下一集；以真实解码 cue、非透明 Canvas 像素和截图联合验收。
 - 原生截图发现字幕列表正确但画面没有字：父视图尺寸回调后设置 SubtitleView padding 裁掉内部 Canvas。改用底部定位比例，真实字幕显示恢复。另发现小窗窗口方向被 GSY 当作全屏旋转；增加 PiP 过渡/模式保护，隐藏小窗应用内控制条并阻止远程暂停后的迟到 UI 再显示；小窗字幕改按视口缩放。新增 1 项 JVM 控制层进出回归，连同 3 项 cue 生命周期回归，使 JVM 合计 97 项。
 - 真正混淆 Release 的 platform-only runner 检查字幕文字及绘制像素、关闭/自动重新启用，新增 RELEASE_SUBTITLES_OK。已检查普通英文、全屏法文、小窗法文、结尾及 Release 字幕截图；没有用无障碍标签存在代替真实绘制。
-- 本地 API 36 arm64 的完整 native-ci 返回 NATIVE_CI_OK：8 项播放/下载 + 3 项字幕 + 1 项来源 + 2 项诊断，共 **14 项常规原生**；RELEASE_PLAYBACK_OK、RELEASE_SUBTITLES_OK、RELEASE_DIAGNOSTIC_PRIVACY_OK 通过。**97 项 JVM**、Debug/Release/AndroidTest 构建和双 Lint 通过。远端矩阵仍未执行，不能以本地 API 36 代替 API 33/x86_64。
+- 本地 API 36 arm64 的完整 native-ci 返回 NATIVE_CI_OK：8 项播放/下载 + 3 项字幕 + 1 项来源 + 2 项诊断，共 **14 项常规原生**；RELEASE_PLAYBACK_OK、RELEASE_SUBTITLES_OK、RELEASE_DIAGNOSTIC_PRIVACY_OK 通过。**97 项 JVM**、Debug/Release/AndroidTest 构建和双 Lint 通过。本地 API 36 结果不代替 API 33/x86_64 验收。
 - **重要未完成项**：原先把时间段拖动与法语长 cue 切换串联的探索用例仍失败。已定位为 MKV 回拖从更晚视频 cluster 重新加载，法语字幕 SampleQueue 无样本/EOS，而非显示层丢字。保留原失败断言，通过 probe_mkv_preroll=true 独立复现；常规 3 项将时间段和已缓冲轨道切换分别验收，未将这个已知失败计作通过。没有引入强制恢复播放、假 cue、无限 back buffer 或全片从 0 重新解码的规避逻辑。详见 docs/ONLINE_SUBTITLES.md，V10 保持未完成。
-- 字幕选择目前仅在同一内核的全屏/前后台保留；同媒体失败重试的轨道恢复与外置字幕导入仍开放。总目标继续推进：上述字幕边界、按源 HTTP 信任、主题/导航、播放/投屏状态职责拆分、远端发布及真实设备/OEM/电视专项；本批没有操作个人手机、提交或推送代码。
+- 字幕选择目前仅在同一内核的全屏/前后台保留；同媒体失败重试的轨道恢复与外置字幕导入仍开放。总目标继续推进：上述字幕边界、按源 HTTP 信任、主题/导航、播放/投屏状态职责拆分、正式发布及真实设备/OEM/电视专项；本批没有操作个人手机、提交或推送代码。

@@ -17,7 +17,8 @@ Android 网络视频播放器，支持影片列表、连续剧选集、本地播
 - 下载完成后使用仅缓存播放器，不回退联网；系统文件选择器可打开本地视频，尝试保留 Uri 读取授权，不申请全盘存储权限。
 - 局域网 DLNA/UPnP 设备发现、投屏、暂停/继续、快进/后退、音量、换设备和主动停止。
 - DLNA 离开播放页后电视继续播放；配对投屏由本页维持连接，关闭播放页即断开。
-- 移除固定 3 秒启动等待。首页按钮可修改、恢复及测试 API 地址（实际列表端点、HTTP/业务状态和数据结构）；`home_fab3` 用于停止当前投屏。
+- 启动时全屏显示原启动图，默认播放 3 秒缩放和平移动画后进入首页。切到后台会取消动画，返回时重新播放。
+- 首页按钮可修改、恢复及测试 API 地址（实际列表端点、HTTP/业务状态和数据结构）；`home_fab3` 用于停止当前投屏。
 - API 诊断默认关闭，仅 Debug 手动开启且只在当前进程有效；有体积/保存时限、常见凭据脱敏和分享前确认，Release 禁止采集。详见下方隐私诊断说明。
 
 ## 构建要求
@@ -63,7 +64,7 @@ GET video/getVideoList?page=...&classes=...
 
 - 当前投屏采用不需要外部密钥的 DLNA/UPnP 和 WebSocket 配对。Google Cast SDK 未接入，因为正式接入必须由发布方提供并配置 Cast Receiver App ID；仓库没有伪造该值。
 - 服务端尚未定义评论接口和字段，播放页隐藏空评论入口，不臆造评论数据。
-- 默认 Release 为未签名 APK；已支持环境注入版本/签名、实际证书与 R8 mapping 核验及不可覆盖归档。正式凭据由发布方提供，详见[发布与 CI 流程](docs/RELEASE.md)。
+- 默认 Release 为未签名 APK；已支持环境注入版本/签名、实际证书与 R8 mapping 核验及不可覆盖归档。正式凭据由发布方提供，详见[本地发布流程](docs/RELEASE.md)。
 - 未接入崩溃监控或统计 SDK，也没有填写监控密钥。后续接入需要明确选型、隐私策略和有效密钥。
 - DLNA 的设备发现与控制需要同一局域网内的真实电视或投屏接收器，模拟器只能验证本地播放、界面和生命周期，不能替代真实设备互操作测试。
 
@@ -91,7 +92,7 @@ GET video/getVideoList?page=...&classes=...
 - 无服务端 ID 时退回源内完整媒体 URL；URL 变化后的稳定身份需要服务端提供固定 ID。修改 API 基址会建立另一来源，客户端不自动认定两个 API 是同一个库。
 - Room v3 的来源升级与 v4 的明确分集列升级不修改旧收藏、原主键、观看历史和每集进度。旧版本未记录来源的数据标记为“旧记录（来源未知）”，不按 CDN 地址或当前 API 猜测归属。新源不继承匿名 URL 偏好进度；旧记录仍可使用已保存地址。
 - 收藏/历史展示来源，可长按查看完整来源并操作收藏。本地文件、离线下载与 API 来源分开，服务端 JSON 不可写入客户端来源/持久键。
-- `scripts/verify-sources.sh emulator-5580` 在专用可丢弃模拟器验证真实 Retrofit 迟到响应、同 ID 双收藏、切换 B 后从 A 收藏实际续播、B 进度不变，保留证据于 `app/build/verification/sources/`。与 8 项播放/下载、3 项在线字幕和 2 项诊断回归一起构成 **14 项当前常规原生用例**，另有 **104 项 JVM 测试**及混淆 Release 黑盒验证（含字幕像素及关闭/启用）；已知 MKV 长字幕 seek 失败场景另行保留诊断入口，不计作通过；设备与正式发布专项仍独立验收。
+- `scripts/verify-sources.sh emulator-5580` 在专用可丢弃模拟器验证真实 Retrofit 迟到响应、同 ID 双收藏、切换 B 后从 A 收藏实际续播、B 进度不变，保留证据于 `app/build/verification/sources/`。与 8 项播放/下载、3 项在线字幕和 2 项诊断回归一起构成 **14 项当前常规原生用例**，另有 **105 项 JVM 测试**及混淆 Release 黑盒验证（含字幕像素及关闭/启用）；已知 MKV 长字幕 seek 失败场景另行保留诊断入口，不计作通过；设备与正式发布专项仍独立验收。
 
 ## 隐私友好的 API 诊断
 
@@ -106,12 +107,12 @@ GET video/getVideoList?page=...&classes=...
 - `scripts/verify-diagnostics.sh emulator-5580` 用真实 loopback HTTP、原生页面、剪贴板和 FileProvider 验证默认关闭、手动采集、原始字节完整、大响应省略、清空后迟到响应、复制/分享前确认及重建。分享 chooser 被测试拦截，**没有实际向其他应用或服务器发送诊断**。脚本仅接受可丢弃 API 33+ 模拟器，清空诊断缓存并恢复剪贴板，不清空媒体库；日志和深浅色截图位于 `app/build/verification/diagnostics/`。
 - 真正混淆 Release 黑盒另外验证采集开关关闭且不可启用、旧原文清理、旧 FileProvider root 拒绝读取；返回 `RELEASE_DIAGNOSTIC_PRIVACY_OK`。这是测试证书签署的 APK 副本，不是正式发布签名。
 
-## 发布与 CI
+## 本地发布与验证
 
 - `scripts/package-release.py` 从环境读取完整发布版本/签名配置；构建、单测、Debug/Release Lint 后验 APK 内部版本、非 debuggable、期望证书和 R8 mapping 正文/DEX 身份，归档 APK、mapping、Git/版本清单及 SHA-256，不自动上传或发版。
 - `python3 -m unittest discover -s scripts/tests -v` 运行 8 项打包策略测试；`scripts/verify-release-config.py` 用一次性测试证书验证真正 Gradle 签名/版本注入及失败路径，结束恢复默认构建产物。测试归档标为 TEST-ONLY，不能作为正式发布凭据。
-- `scripts/verify-native-ci.sh emulator-5580` 汇总本项目全部常规原生与混淆 Release 用例，仅用于可丢弃 API 33+ 模拟器。GitHub 工作流增加 API 33/36 原生矩阵及独立的手动签名归档入口；远端执行和正式发布环境尚待仓库持有方配置、验收。
-- 密钥输入、版本约束、长期映射保存、Actions environment/Secret 说明及命令见[发布文档](docs/RELEASE.md)。
+- `scripts/verify-native-ci.sh emulator-5580` 汇总本项目全部常规原生与混淆 Release 用例，仅用于可丢弃 API 33+ 模拟器。
+- 密钥输入、版本约束、归档保存和本地发布命令见[发布文档](docs/RELEASE.md)。
 
 ## 在线字幕验证（V10 部分完成）
 
