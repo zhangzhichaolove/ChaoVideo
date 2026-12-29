@@ -4,6 +4,9 @@
 
 Android 网络视频播放器，支持影片列表、连续剧选集、本地播放、画中画和 DLNA 投屏。
 
+![image](./gif/home_activity.gif) 
+![image](./gif/left.gif) 
+
 ## 当前能力
 
 - 推荐、分类、搜索、分页加载、空状态、失败提示和重试。
