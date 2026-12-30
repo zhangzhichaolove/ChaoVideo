@@ -955,7 +955,7 @@ public class GSYVVideoActivity extends BaseActivity implements
         castManager.cast(target, currentVideoUrl, actual, caption, position, playing, new DlnaCastManager.CommandCallback() {
             @Override public void onSuccess() {
                 if (generation != playbackGeneration) return;
-                if (paired != null) paired.close();
+                if (paired != null) paired.stop();
                 paired = null;
                 castRequestPending = false;
                 isCasting = true;
@@ -1024,7 +1024,7 @@ public class GSYVVideoActivity extends BaseActivity implements
                     castPlaying = isPictureInPicturePlaybackActive();
                     GSYVideoManager.onPause();
                 }
-                if (paired != null) paired.close();
+                if (paired != null) paired.stop();
                 if (castDevice != null) castManager.stop(castDevice, null);
                 castDevice = null;
                 transportUrl = null;
@@ -1065,6 +1065,8 @@ public class GSYVVideoActivity extends BaseActivity implements
                     connecting = null;
                     showToast(getString(R.string.cast_pair_failed));
                 } else if (paired == candidate) {
+                    // Losing the remote does not mean the TV stopped playing.
+                    castPlaying = false;
                     stopCastingAndResumeLocal();
                     showToast(getString(R.string.cast_disconnected));
                 }
@@ -1237,6 +1239,7 @@ public class GSYVVideoActivity extends BaseActivity implements
                 castManager.getRememberedMediaUrl());
         long resumePosition = sameMedia ? castPositionMs : 0;
         saveCurrentProgress();
+        if (paired != null) paired.stop();
         detachCastSession();
         if (previousDevice != null) {
             castManager.stop(previousDevice, null);

@@ -164,7 +164,7 @@
     <string name="cast_pair_message">电视浏览器打开 %1$s，输入电视显示的六位配对码。配对投屏支持同步字幕和音轨。</string>
     <string name="cast_code">六位配对码</string>
     <string name="cast_pair_failed">配对失败，请检查配对码、网络和服务端</string>
-    <string name="cast_disconnected">电视连接已断开，已返回本地播放</string>
+    <string name="cast_disconnected">遥控连接已断开，本机已暂停，接收端可能仍在播放</string>
     <string name="cast_unsupported">配对投屏仅支持同一媒体库的 MP4/M4V，已返回本地播放</string>
     <string name="cast_paired_tv">配对电视</string>
     <string name="cast_dlna_limit">DLNA 字幕由电视决定，如需同步请用配对码投屏</string>

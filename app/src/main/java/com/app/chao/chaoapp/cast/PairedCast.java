@@ -116,6 +116,12 @@ public final class PairedCast extends WebSocketListener {
         listener.onDisconnected();
     }
 
+    /** Explicit user action, unlike Activity teardown or a socket timeout. */
+    public void stop() {
+        if (paired && socket != null) control("stop", true);
+        close();
+    }
+
     public void close() {
         main.removeCallbacksAndMessages(null);
         if (socket != null) socket.close(1000, null);
